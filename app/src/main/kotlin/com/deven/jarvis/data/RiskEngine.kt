@@ -1,0 +1,92 @@
+package com.deven.jarvis.data
+
+/** Calcule un score de risque (0 = sain, 100 = très suspect) à partir de signaux concrets et expliqués. */
+object RiskEngine {
+
+    fun evaluate(app: AppInfo, trackers: List<String>?, vt: VtResult?): AppReport {
+        val reasons = ArrayList<Reason>()
+        val pureSystem = app.isSystem && !app.isUpdatedSystem
+
+        fun add(text: String, pts: Int) { reasons.add(Reason(text, pts)) }
+
+        // Les apps système préinstallées ont légitimement beaucoup d'accès : on les juge surtout sur VirusTotal.
+        if (!pureSystem) {
+            if (!app.fromPlayStore && !app.isSystem) {
+                add(
+                    if (app.installer == null) "Installée hors store (ADB ou APK manuel)"
+                    else "Installée depuis « ${app.installerLabel} » (pas le Play Store)",
+                    12
+                )
+            }
+            val s = app.special
+            if (s.accessibility) add("Service d'accessibilité ACTIVÉ : peut lire l'écran et agir à ta place", 35)
+            if (s.deviceAdmin) add("Administrateur de l'appareil : difficile à désinstaller", 25)
+            if (s.overlay) add("Peut s'afficher par-dessus les autres applis", 18)
+            if (s.notificationListener) add("Lit tes notifications (codes SMS, messages)", 15)
+            if (s.installUnknown) add("Peut installer d'autres APK", 10)
+            if (s.allFiles) add("Accès à tous les fichiers du téléphone", 8)
+            if (s.usageAccess) add("Voit quelles applis tu utilises", 5)
+
+            val g = app.grantedSensitive
+            val sms = g.count { it.endsWith("READ_SMS") || it.endsWith("RECEIVE_SMS") || it.endsWith("SEND_SMS") }
+            if (sms > 0) add("Accès aux SMS", 18)
+            if (g.any { it.endsWith("READ_CALL_LOG") }) add("Accès au journal d'appels", 10)
+            if (g.any { it.endsWith("ACCESS_BACKGROUND_LOCATION") }) add("Position en arrière-plan", 8)
+            if (g.any { it.endsWith("RECORD_AUDIO") }) add("Micro autorisé", 4)
+            if (g.any { it.endsWith("CAMERA") }) add("Caméra autorisée", 3)
+            if (g.any { it.endsWith("READ_CONTACTS") }) add("Contacts autorisés", 4)
+
+            if (!app.isSystem && app.targetSdk < 29) {
+                add("Conçue pour un très vieil Android (SDK ${app.targetSdk}) : protections modernes contournées", 10)
+            }
+            if (trackers != null && trackers.isNotEmpty()) {
+                add("${trackers.size} traqueur(s) : ${trackers.take(4).joinToString(", ")}" +
+                    if (trackers.size > 4) "…" else "", minOf(trackers.size * 3, 15))
+            }
+        }
+
+        if (vt != null) {
+            if (vt.malicious >= 5) add("VirusTotal : ${vt.malicious} moteurs la jugent MALVEILLANTE", 70)
+            else if (vt.malicious >= 1) add("VirusTotal : ${vt.malicious} moteur(s) la signalent (peut être un faux positif)", 25)
+            if (vt.suspicious >= 1) add("VirusTotal : ${vt.suspicious} moteur(s) la jugent suspecte", 10)
+            if (!vt.known && !app.isSystem && !app.fromPlayStore) add("Inconnue de VirusTotal (rare ou récente)", 6)
+        }
+
+        val raw = reasons.sumOf { it.points }
+        val score = raw.coerceIn(0, 100)
+        val level = when {
+            score >= 70 -> RiskLevel.DANGER
+            score >= 40 -> RiskLevel.SUSPECT
+            score >= 20 -> RiskLevel.SURVEILLER
+            else -> RiskLevel.SAIN
+        }
+        return AppReport(app, trackers, vt, score, level, reasons.sortedByDescending { it.points })
+    }
+
+    fun buildAll(
+        apps: List<AppInfo>,
+        trackers: Map<String, List<String>>,
+        vt: Map<String, VtResult>
+    ): List<AppReport> = apps.map { evaluate(it, trackers[it.pkg], vt[it.pkg]) }
+
+    /** Indice global 0-100 (100 = tout va bien). */
+    fun globalScore(reports: List<AppReport>, checks: List<DeviceCheck>): Int {
+        var s = 100
+        for (r in reports) {
+            s -= when (r.level) {
+                RiskLevel.DANGER -> 25
+                RiskLevel.SUSPECT -> 8
+                RiskLevel.SURVEILLER -> 1
+                RiskLevel.SAIN -> 0
+            }
+        }
+        for (c in checks) {
+            s -= when (c.status) {
+                CheckStatus.BAD -> 15
+                CheckStatus.WARN -> 5
+                else -> 0
+            }
+        }
+        return s.coerceIn(0, 100)
+    }
+}
