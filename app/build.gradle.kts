@@ -14,27 +14,36 @@ android {
         targetSdk = 35
         // Le numéro de build GitHub sert de versionCode : chaque APK s'installe par-dessus le précédent.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.2.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        versionName = "0.3.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
-    // Clé de signature fixe (usage perso, dépôt privé) : sans ça, chaque build aurait une
-    // signature différente et Android refuserait la mise à jour par-dessus l'ancienne version.
+    // Clé de signature : fournie par GitHub Actions via les Secrets (jamais dans le dépôt).
+    // Elle doit rester la même d'une version à l'autre, sinon Android refuse la mise à jour.
+    val keystorePath: String? = System.getenv("JARVIS_KEYSTORE_PATH")
+    if (keystorePath == null && System.getenv("CI") == "true") {
+        throw GradleException(
+            "Secrets de signature manquants : crée KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS et KEY_PASSWORD " +
+                "dans GitHub > Settings > Secrets and variables > Actions."
+        )
+    }
     signingConfigs {
-        create("jarvis") {
-            storeFile = rootProject.file("jarvis.jks")
-            storePassword = "jarvis-local"
-            keyAlias = "jarvis"
-            keyPassword = "jarvis-local"
+        if (keystorePath != null) {
+            create("jarvis") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("JARVIS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("JARVIS_KEY_ALIAS")
+                keyPassword = System.getenv("JARVIS_KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("jarvis")
+            signingConfigs.findByName("jarvis")?.let { signingConfig = it }
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("jarvis")
+            signingConfigs.findByName("jarvis")?.let { signingConfig = it }
         }
     }
 

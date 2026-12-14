@@ -21,8 +21,23 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Préparer la clé de signature
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "Secret KEYSTORE_BASE64 manquant : crée les 4 secrets de signature dans GitHub." | tee -a build.log
+            exit 1
+          fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/jarvis.jks"
+
       - name: Compiler l'APK
         id: build
+        env:
+          JARVIS_KEYSTORE_PATH: ${{ runner.temp }}/jarvis.jks
+          JARVIS_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          JARVIS_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          JARVIS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -o pipefail
           ./gradlew :app:assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
@@ -32,6 +47,7 @@ jobs:
       - name: Publier le journal d'erreurs
         if: failure()
         run: |
+          touch build.log
           mkdir -p /tmp/logs
           {
             echo "Commit: ${GITHUB_SHA}"
