@@ -59,6 +59,7 @@ import com.deven.jarvis.ui.screens.HomeScreen
 import com.deven.jarvis.ui.screens.NetworkScreen
 import com.deven.jarvis.ui.screens.SettingsScreen
 import com.deven.jarvis.ui.screens.StorageScreen
+import com.deven.jarvis.ui.ShizukuActions
 import com.deven.jarvis.ui.openNotificationSettings
 import com.deven.jarvis.ui.theme.JarvisTheme
 import com.deven.jarvis.ui.theme.Neon
@@ -139,6 +140,15 @@ private fun JarvisApp(vm: JarvisViewModel, pendingPkg: String?, onPendingConsume
         if (showSettings) showSettings = false else openPkg = null
     }
 
+    val shizukuActions = ShizukuActions(
+        isProtected = { vm.isProtected(it) },
+        disable = { vm.disableApp(it) },
+        uninstall = { vm.uninstallForUser(it) },
+        restore = { vm.restoreApp(it) },
+        clearCaches = { vm.clearAllCaches() },
+        requestPermission = { vm.requestShizuku() }
+    )
+
     HudBackground {
         Scaffold(
             containerColor = ComposeColor.Transparent,
@@ -163,6 +173,19 @@ private fun JarvisApp(vm: JarvisViewModel, pendingPkg: String?, onPendingConsume
             }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
+                state.actionMessage?.let { msg ->
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { vm.dismissMessage() },
+                        containerColor = Neon.Panel,
+                        title = { Text("JARVIS", color = Neon.Cyan, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) },
+                        text = { Text(msg, color = Neon.Text) },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = { vm.dismissMessage() }) {
+                                Text("OK", color = Neon.Cyan, fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                    )
+                }
                 val detail = openPkg?.let { p -> state.reports.firstOrNull { it.app.pkg == p } }
                 when {
                     showSettings -> SettingsScreen(
@@ -184,10 +207,11 @@ private fun JarvisApp(vm: JarvisViewModel, pendingPkg: String?, onPendingConsume
                     detail != null -> AppDetailScreen(
                         detail, state,
                         onBack = { openPkg = null },
-                        onToggleTrust = { vm.toggleTrust(detail.app.pkg) }
+                        onToggleTrust = { vm.toggleTrust(detail.app.pkg) },
+                        actions = shizukuActions
                     )
                     else -> Box(Modifier.fillMaxSize()) {
-                        MainContent(tab, state, vm, onOpen = { openPkg = it }, onSettings = { showSettings = true })
+                        MainContent(tab, state, vm, shizukuActions, onOpen = { openPkg = it }, onSettings = { showSettings = true })
                     }
                 }
             }
@@ -200,6 +224,7 @@ private fun MainContent(
     tab: Int,
     state: UiState,
     vm: JarvisViewModel,
+    shizukuActions: ShizukuActions,
     onOpen: (String) -> Unit,
     onSettings: () -> Unit
 ) {
@@ -231,8 +256,8 @@ private fun MainContent(
                     onStopLive = { vm.stopLive() },
                     onReload = { vm.reloadNetwork() }
                 )
-                3 -> StorageScreen(state, onOpen)
-                else -> CleanScreen(state, onOpen)
+                3 -> StorageScreen(state, onOpen, shizukuActions)
+                else -> CleanScreen(state, onOpen, shizukuActions)
             }
         }
     }

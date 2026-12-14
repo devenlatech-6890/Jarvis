@@ -38,7 +38,7 @@ import com.deven.jarvis.ui.openUsageAccessSettings
 import com.deven.jarvis.ui.theme.Neon
 
 @Composable
-fun StorageScreen(state: UiState, onOpenApp: (String) -> Unit) {
+fun StorageScreen(state: UiState, onOpenApp: (String) -> Unit, actions: com.deven.jarvis.ui.ShizukuActions) {
     val ctx = LocalContext.current
     if (!state.hasUsageAccess) {
         Column(Modifier.padding(16.dp)) {
@@ -78,9 +78,19 @@ fun StorageScreen(state: UiState, onOpenApp: (String) -> Unit) {
             NeonCard(accent = Neon.Magenta) {
                 Dim("CACHES (total de toutes les applis)")
                 Text(formatBytes(totalCache), color = Neon.Magenta, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 24.sp)
-                Dim("Sans Shizuku, Android ne laisse pas Jarvis vider les caches des autres applis. Le nettoyage direct arrive en V3.")
-                Spacer(Modifier.height(10.dp))
-                NeonButton("OUVRIR LE STOCKAGE ANDROID", onClick = { ctx.openStorageSettings() })
+                if (state.shizuku == com.deven.jarvis.data.ShizukuState.READY) {
+                    Dim("Vide le cache de toutes les applis via Shizuku. Sans risque : les applis le recréent au besoin (ça peut juste les ralentir au prochain lancement).")
+                    Spacer(Modifier.height(10.dp))
+                    NeonButton(
+                        if (state.busy) "NETTOYAGE…" else "VIDER TOUS LES CACHES",
+                        Modifier.fillMaxWidth(), color = Neon.Magenta,
+                        onClick = { if (!state.busy) actions.clearCaches() }
+                    )
+                } else {
+                    Dim("Démarre Shizuku (onglet Nettoyage) pour vider les caches de toutes les applis en un geste.")
+                    Spacer(Modifier.height(10.dp))
+                    NeonButton("OUVRIR LE STOCKAGE ANDROID", onClick = { ctx.openStorageSettings() })
+                }
             }
             SectionTitle("Applis les plus lourdes")
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {

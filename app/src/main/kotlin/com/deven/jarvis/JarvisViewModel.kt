@@ -10,7 +10,11 @@ import com.deven.jarvis.data.AppInfo
 import com.deven.jarvis.data.AppReport
 import com.deven.jarvis.data.AppScanner
 import com.deven.jarvis.data.AppStorage
+import com.deven.jarvis.data.Debloater
 import com.deven.jarvis.data.DeviceChecker
+import com.deven.jarvis.data.HistoryEntry
+import com.deven.jarvis.data.ShizukuShell
+import com.deven.jarvis.data.ShizukuState
 import com.deven.jarvis.data.DeviceCheck
 import com.deven.jarvis.data.DeviceStorage
 import com.deven.jarvis.data.LiveRate
@@ -37,6 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import rikka.shizuku.Shizuku
 import com.deven.jarvis.work.Notifier
 import com.deven.jarvis.work.Scheduler
 
@@ -59,7 +64,11 @@ data class UiState(
     val vtProgress: Pair<Int, Int>? = null,
     val vtMessage: String? = null,
     val net: Map<NetPeriod, Map<Int, UidTraffic>> = emptyMap(),
-    val live: LiveSnapshot = LiveSnapshot()
+    val live: LiveSnapshot = LiveSnapshot(),
+    val shizuku: ShizukuState = ShizukuState.NOT_RUNNING,
+    val history: Map<String, HistoryEntry> = emptyMap(),
+    val busy: Boolean = false,
+    val actionMessage: String? = null
 )
 
 class JarvisViewModel(application: Application) : AndroidViewModel(application) {
@@ -71,6 +80,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val netUsage = NetworkUsage(ctx)
     private val storageUsage = StorageUsage(ctx)
     private val store = AnalysisStore(ctx)
+    private val debloater = Debloater(ctx)
+
+    // Shizuku prévient quand il démarre, s'arrête, ou quand l'utilisateur répond à la demande d'autorisation.
+    private val binderReceived = Shizuku.OnBinderReceivedListener { refreshShizuku() }
+    private val binderDead = Shizuku.OnBinderDeadListener { refreshShizuku() }
+    private val permissionResult = Shizuku.OnRequestPermissionResultListener { _, _ -> refreshShizuku() }
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -100,6 +115,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     /** À appeler quand l'appli revient au premier plan (l'utilisateur a peut-être accordé un accès). */
     fun onResume() {
+        refreshShizuku()
         val notif = Notifier.enabled(ctx)
         if (notif != _state.value.notificationsOn) commit { copy(notificationsOn = notif) }
         val granted = usageAccessGranted()
@@ -313,7 +329,89 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private var vtRunning = false
 
     init {
+        try {
+            Shizuku.addBinderReceivedListenerSticky(binderReceived)
+            Shizuku.addBinderDeadListener(binderDead)
+            Shizuku.addRequestPermissionResultListener(permissionResult)
+        } catch (_: Throwable) {
+        }
         refresh()
+    }
+
+    override fun onCleared() {
+        try {
+            Shizuku.removeBinderReceivedListener(binderReceived)
+            Shizuku.removeBinderDeadListener(binderDead)
+            Shizuku.removeRequestPermissionResultListener(permissionResult)
+        } catch (_: Throwable) {
+        }
+        super.onCleared()
+    }
+
+    // ------------------------------------------------------------- Shizuku (V3)
+
+    fun refreshShizuku() {
+        val st = ShizukuShell.state()
+        val hist = debloater.loadHistory()
+        commit { copy(shizuku = st, history = hist) }
+    }
+
+    fun requestShizuku() {
+        ShizukuShell.requestPermission()
+        refreshShizuku()
+    }
+
+    fun isProtected(pkg: String): Boolean = debloater.isProtected(pkg)
+
+    fun dismissMessage() = commit { copy(actionMessage = null) }
+
+    private fun runAction(work: () -> String) {
+        if (_state.value.busy) return
+        viewModelScope.launch(Dispatchers.IO) {
+            commit { copy(busy = true, actionMessage = null) }
+            val msg = work()
+            commit { copy(busy = false, actionMessage = msg, history = debloater.loadHistory()) }
+            refreshAppsOnly()
+        }
+    }
+
+    private fun labelOf(pkg: String) = _state.value.apps.firstOrNull { it.pkg == pkg }?.label ?: pkg
+
+    fun disableApp(pkg: String) = runAction {
+        val label = labelOf(pkg)
+        val out = debloater.disable(pkg, label)
+        if (out.ok) "$label désactivée. Tu peux la réactiver à tout moment (Nettoyage → Historique)."
+        else "Échec pour $label : ${out.message}"
+    }
+
+    fun uninstallForUser(pkg: String) = runAction {
+        val label = labelOf(pkg)
+        val out = debloater.uninstallForUser(pkg, label)
+        if (out.ok) "$label retirée pour ton utilisateur. Restaurable depuis Nettoyage → Historique."
+        else "Échec pour $label : ${out.message}"
+    }
+
+    fun restoreApp(pkg: String) = runAction {
+        val label = debloater.loadHistory()[pkg]?.label ?: labelOf(pkg)
+        val out = debloater.restore(pkg)
+        if (out.ok) "$label restaurée." else "Échec de la restauration de $label : ${out.message}"
+    }
+
+    fun clearAllCaches() = runAction {
+        val before = storageUsage.device()?.freeBytes ?: 0L
+        val out = debloater.trimAllCaches()
+        val after = storageUsage.device()?.freeBytes ?: 0L
+        if (out.ok) {
+            val freed = (after - before).coerceAtLeast(0L)
+            "Caches vidés : " + com.deven.jarvis.ui.components.formatBytes(freed) + " libérés."
+        } else "Échec du nettoyage : ${out.message}"
+    }
+
+    /** Relit la liste des applis (état activé/désactivé) sans relancer toutes les analyses. */
+    private suspend fun refreshAppsOnly() {
+        val apps = scanner.scan()
+        commit { copy(apps = apps) }
+        if (_state.value.hasUsageAccess) loadStorage(apps)
     }
 
     private suspend fun runVirusTotal(apps: List<AppInfo>) {

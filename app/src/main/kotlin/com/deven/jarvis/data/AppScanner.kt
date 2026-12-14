@@ -130,7 +130,8 @@ class AppScanner(context: Context) {
             special = special,
             apkPaths = paths,
             apkSize = size,
-            signerSha256 = signerOf(p)
+            signerSha256 = signerOf(p),
+            enabled = ai.enabled
         )
     }
 

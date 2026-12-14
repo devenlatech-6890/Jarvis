@@ -35,3 +35,13 @@ fun Context.openNotificationSettings() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     )
 }
+
+/** Ouvre Shizuku s'il est installé, sinon sa page sur le Play Store. */
+fun Context.openShizuku() {
+    val launch = packageManager.getLaunchIntentForPackage(com.deven.jarvis.data.ShizukuShell.SHIZUKU_PKG)
+    val intent = launch ?: Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse("https://play.google.com/store/apps/details?id=" + com.deven.jarvis.data.ShizukuShell.SHIZUKU_PKG)
+    )
+    startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}

@@ -201,7 +201,6 @@ fun SettingsScreen(
         item {
             SectionTitle("À venir")
             NeonCard(accent = Neon.Magenta) {
-                Dim("V3 : Shizuku pour désactiver le bloatware et vider les caches.")
                 Dim("V4 : VPN local pour voir les domaines contactés par appli et bloquer les traqueurs.")
             }
             Spacer(Modifier.height(24.dp))

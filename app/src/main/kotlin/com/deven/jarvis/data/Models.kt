@@ -40,7 +40,9 @@ data class AppInfo(
     val apkPaths: List<String>,
     val apkSize: Long,
     /** Empreinte SHA-256 du certificat du développeur : identifie qui a signé l'appli. */
-    val signerSha256: String? = null
+    val signerSha256: String? = null,
+    /** Faux si l'appli a été désactivée (par toi ou par Jarvis via Shizuku). */
+    val enabled: Boolean = true
 ) {
     /** App installée par l'utilisateur (ou système mise à jour) : celles qu'on analyse en priorité. */
     val isUserFacing: Boolean get() = !isSystem || isUpdatedSystem

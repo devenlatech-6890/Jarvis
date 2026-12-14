@@ -11,7 +11,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -23,12 +26,20 @@ import com.deven.jarvis.UiState
 import com.deven.jarvis.data.AppInfo
 import com.deven.jarvis.data.BloatEntry
 import com.deven.jarvis.data.BloatLevel
+import com.deven.jarvis.data.BloatList
+import com.deven.jarvis.data.Debloater
+import com.deven.jarvis.data.ShizukuState
+import com.deven.jarvis.data.Unused
+import com.deven.jarvis.ui.ShizukuActions
 import com.deven.jarvis.ui.components.AppIcon
+import com.deven.jarvis.ui.components.ConfirmActionDialog
 import com.deven.jarvis.ui.components.Dim
 import com.deven.jarvis.ui.components.NeonButton
 import com.deven.jarvis.ui.components.NeonCard
 import com.deven.jarvis.ui.components.NeonChip
+import com.deven.jarvis.ui.components.PendingAction
 import com.deven.jarvis.ui.components.SectionTitle
+import com.deven.jarvis.ui.components.ShizukuCard
 import com.deven.jarvis.ui.components.daysAgo
 import com.deven.jarvis.ui.components.formatBytes
 import com.deven.jarvis.ui.openAppInfo
@@ -38,24 +49,40 @@ import com.deven.jarvis.ui.theme.Neon
 private const val UNUSED_DAYS = 60L
 
 @Composable
-fun CleanScreen(state: UiState, onOpenApp: (String) -> Unit) {
+fun CleanScreen(state: UiState, onOpenApp: (String) -> Unit, actions: ShizukuActions) {
     val ctx = LocalContext.current
+    val ready = state.shizuku == ShizukuState.READY
+    var pending by remember { mutableStateOf<PendingAction?>(null) }
+
     val installed = remember(state.apps) { state.apps.associateBy { it.pkg } }
     val bloat: List<Pair<BloatEntry, AppInfo>> = remember(state.apps) {
-        com.deven.jarvis.data.BloatList.entries.mapNotNull { e -> installed[e.pkg]?.let { e to it } }
+        BloatList.entries.mapNotNull { e -> installed[e.pkg]?.let { e to it } }
     }
     val unused = remember(state.apps, state.lastUsed, state.storage) {
-        com.deven.jarvis.data.Unused.find(state.apps, state.lastUsed, UNUSED_DAYS)
+        Unused.find(state.apps, state.lastUsed, UNUSED_DAYS)
             .sortedByDescending { state.storage[it.pkg]?.total ?: 0L }
+    }
+
+    pending?.let { p ->
+        ConfirmActionDialog(
+            action = p,
+            onConfirm = {
+                if (p.kind == PendingAction.Kind.DISABLE) actions.disable(p.pkg) else actions.uninstall(p.pkg)
+                pending = null
+            },
+            onDismiss = { pending = null }
+        )
     }
 
     LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         item {
-            SectionTitle("Bloatware détecté")
-            NeonCard(accent = Neon.Amber) {
-                Dim("Liste de départ pour OnePlus et Google. Retirer une appli système est possible seulement avec Shizuku (V3). En attendant, tu peux désinstaller celles que tu as ajoutées, ou les désactiver depuis les paramètres de l'appli.")
-            }
             Spacer(Modifier.height(8.dp))
+            ShizukuCard(state.shizuku, actions.requestPermission)
+            SectionTitle("Bloatware détecté")
+            if (!ready) {
+                Dim("Sans Shizuku : tu peux seulement ouvrir les paramètres de l'appli (« Désactiver » quand Android le permet) ou désinstaller les applis que tu as ajoutées.")
+                Spacer(Modifier.height(8.dp))
+            }
         }
         if (bloat.isEmpty()) {
             item { Dim("Aucune appli de la liste n'est présente sur ce téléphone.") }
@@ -73,14 +100,55 @@ fun CleanScreen(state: UiState, onOpenApp: (String) -> Unit) {
                         Text(e.name, color = Neon.Text, fontWeight = FontWeight.SemiBold)
                         Dim(e.pkg)
                     }
-                    NeonChip(e.level.label, color)
+                    Column(horizontalAlignment = Alignment.End) {
+                        NeonChip(e.level.label, color)
+                        if (!a.enabled) {
+                            Spacer(Modifier.height(4.dp))
+                            NeonChip("DÉSACTIVÉE", Neon.Dim)
+                        }
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 Dim(e.why)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NeonButton("PARAMÈTRES", Modifier.weight(1f), onClick = { ctx.openAppInfo(a.pkg) })
-                    if (!a.isSystem) NeonButton("DÉSINSTALLER", Modifier.weight(1f), color = Neon.Red, onClick = { ctx.uninstallApp(a.pkg) })
+                    when {
+                        ready && !a.enabled -> NeonButton("RÉACTIVER", Modifier.weight(1f), color = Neon.Green, onClick = { actions.restore(a.pkg) })
+                        ready && !actions.isProtected(a.pkg) -> {
+                            NeonButton("DÉSACTIVER", Modifier.weight(1f), color = color, onClick = {
+                                pending = PendingAction(a.pkg, e.name, PendingAction.Kind.DISABLE, e.level == BloatLevel.RISKY, e.why)
+                            })
+                            NeonButton("DÉSINSTALLER", Modifier.weight(1f), color = Neon.Red, onClick = {
+                                pending = PendingAction(a.pkg, e.name, PendingAction.Kind.UNINSTALL, e.level != BloatLevel.SAFE, e.why)
+                            })
+                        }
+                        else -> {
+                            NeonButton("PARAMÈTRES", Modifier.weight(1f), onClick = { ctx.openAppInfo(a.pkg) })
+                            if (!a.isSystem) NeonButton("DÉSINSTALLER", Modifier.weight(1f), color = Neon.Red, onClick = { ctx.uninstallApp(a.pkg) })
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        item {
+            SectionTitle("Historique (restaurable)")
+            if (state.history.isEmpty()) Dim("Aucune appli désactivée ou retirée par Jarvis.")
+            else if (!ready) Dim("Démarre Shizuku pour pouvoir restaurer.")
+            Spacer(Modifier.height(8.dp))
+        }
+        items(state.history.values.sortedByDescending { it.time }, key = { "h-" + it.pkg }) { h ->
+            NeonCard(accent = Neon.Cyan) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(h.label, color = Neon.Text, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Dim(
+                            (if (h.action == Debloater.UNINSTALLED) "Retirée pour toi" else "Désactivée") +
+                                " · " + daysAgo(h.time)
+                        )
+                    }
+                    if (ready) NeonChip("RESTAURER", Neon.Green, onClick = { actions.restore(h.pkg) })
                 }
             }
             Spacer(Modifier.height(8.dp))

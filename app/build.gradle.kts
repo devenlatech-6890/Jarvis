@@ -14,7 +14,7 @@ android {
         targetSdk = 35
         // Le numéro de build GitHub sert de versionCode : chaque APK s'installe par-dessus le précédent.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.4.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        versionName = "0.5.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
     // Clé de signature : fournie par GitHub Actions via les Secrets (jamais dans le dépôt).
@@ -81,4 +81,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

@@ -15,6 +15,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -40,13 +42,31 @@ import com.deven.jarvis.ui.theme.Neon
 import com.deven.jarvis.ui.theme.levelColor
 
 @Composable
-fun AppDetailScreen(report: AppReport, state: UiState, onBack: () -> Unit, onToggleTrust: () -> Unit) {
+fun AppDetailScreen(
+    report: AppReport,
+    state: UiState,
+    onBack: () -> Unit,
+    onToggleTrust: () -> Unit,
+    actions: com.deven.jarvis.ui.ShizukuActions
+) {
     val ctx = LocalContext.current
     val a = report.app
     val color = levelColor(report.level)
     val storage = state.storage[a.pkg]
     val traffic = state.net[com.deven.jarvis.data.NetPeriod.MONTH]?.get(a.uid)
     val bloat = BloatList.find(a.pkg)
+    var pending by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.deven.jarvis.ui.components.PendingAction?>(null) }
+    pending?.let { p ->
+        com.deven.jarvis.ui.components.ConfirmActionDialog(
+            action = p,
+            onConfirm = {
+                if (p.kind == com.deven.jarvis.ui.components.PendingAction.Kind.DISABLE) actions.disable(p.pkg) else actions.uninstall(p.pkg)
+                pending = null
+            },
+            onDismiss = { pending = null }
+        )
+    }
+    val shizukuReady = state.shizuku == com.deven.jarvis.data.ShizukuState.READY
 
     LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         item {
@@ -206,6 +226,20 @@ fun AppDetailScreen(report: AppReport, state: UiState, onBack: () -> Unit, onTog
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 NeonButton("PARAMÈTRES DE L'APPLI", Modifier.weight(1f), onClick = { ctx.openAppInfo(a.pkg) })
                 if (!a.isSystem) NeonButton("DÉSINSTALLER", Modifier.weight(1f), color = Neon.Red, onClick = { ctx.uninstallApp(a.pkg) })
+            }
+            if (shizukuReady) {
+                Spacer(Modifier.height(10.dp))
+                when {
+                    !a.enabled -> NeonButton("RÉACTIVER (SHIZUKU)", Modifier.fillMaxWidth(), color = Neon.Green, onClick = { actions.restore(a.pkg) })
+                    actions.isProtected(a.pkg) -> Dim("Appli protégée : Jarvis refuse de la désactiver, le téléphone pourrait ne plus fonctionner.")
+                    else -> NeonButton("DÉSACTIVER (SHIZUKU)", Modifier.fillMaxWidth(), color = Neon.Amber, onClick = {
+                        pending = com.deven.jarvis.ui.components.PendingAction(
+                            a.pkg, a.label, com.deven.jarvis.ui.components.PendingAction.Kind.DISABLE,
+                            risky = a.isSystem && (bloat == null || bloat.level != com.deven.jarvis.data.BloatLevel.SAFE),
+                            why = bloat?.why ?: if (a.isSystem) "Appli système hors de la liste connue : vérifie à quoi elle sert avant." else ""
+                        )
+                    })
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
