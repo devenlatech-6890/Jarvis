@@ -9,6 +9,26 @@ class AnalysisStore(ctx: Context) {
     private val trackerCache = JsonCache(ctx, "trackers_scan.json")
     private val vtCache = JsonCache(ctx, "vt_cache.json")
     private val snapshotCache = JsonCache(ctx, "snapshot.json")
+    private val whitelist = JsonCache(ctx, "whitelist.json")
+
+    /** Liste blanche : paquet -> empreinte de signature approuvée. */
+    fun loadTrusted(): Map<String, String> {
+        val root = whitelist.read()
+        val out = HashMap<String, String>()
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = root.optString(k, "")
+            if (v.isNotEmpty()) out[k] = v
+        }
+        return out
+    }
+
+    fun saveTrusted(map: Map<String, String>) {
+        val root = JSONObject()
+        for ((k, v) in map) root.put(k, v)
+        whitelist.write(root)
+    }
 
     fun loadTrackers(apps: List<AppInfo>): Map<String, List<String>> {
         val root = trackerCache.read()

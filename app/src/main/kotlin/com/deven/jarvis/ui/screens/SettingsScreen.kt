@@ -35,6 +35,7 @@ import com.deven.jarvis.data.Prefs
 import com.deven.jarvis.ui.components.Dim
 import com.deven.jarvis.ui.components.NeonButton
 import com.deven.jarvis.ui.components.NeonCard
+import com.deven.jarvis.ui.components.NeonChip
 import com.deven.jarvis.ui.components.SectionTitle
 import com.deven.jarvis.ui.openAccessibilitySettings
 import com.deven.jarvis.ui.openUsageAccessSettings
@@ -54,7 +55,8 @@ fun SettingsScreen(
     onRequestNotif: () -> Unit,
     onTestNotif: () -> Unit,
     onTestScan: () -> Unit,
-    onTestWeekly: () -> Unit
+    onTestWeekly: () -> Unit,
+    onUntrust: (String) -> Unit
 ) {
     val ctx = LocalContext.current
     var key by remember { mutableStateOf(prefs.vtKey) }
@@ -119,6 +121,22 @@ fun SettingsScreen(
                 Dim("Base de traqueurs : ${state.trackerDb.ifBlank { "chargement…" }}")
                 Spacer(Modifier.height(8.dp))
                 NeonButton("RETÉLÉCHARGER LA BASE ET RESCANNER", Modifier.fillMaxWidth(), color = Neon.Magenta, onClick = onRescanTrackers)
+            }
+        }
+
+        item {
+            SectionTitle("Liste blanche")
+            NeonCard(accent = Neon.Green) {
+                if (state.trusted.isEmpty()) {
+                    Dim("Aucune appli. Ouvre la fiche d'une appli et touche « Marquer de confiance ».")
+                }
+                state.trusted.keys.sortedBy { k -> state.apps.firstOrNull { it.pkg == k }?.label ?: k }.forEach { pkg ->
+                    val label = state.apps.firstOrNull { it.pkg == pkg }?.label ?: "$pkg (désinstallée)"
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = Neon.Text, modifier = Modifier.weight(1f), maxLines = 1)
+                        NeonChip("RETIRER", Neon.Amber, onClick = { onUntrust(pkg) })
+                    }
+                }
             }
         }
 

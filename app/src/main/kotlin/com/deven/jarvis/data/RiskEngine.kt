@@ -7,11 +7,14 @@ object RiskEngine {
         app: AppInfo,
         rawTrackers: List<String>?,
         vt: VtResult?,
-        duplicateName: Boolean = false
+        duplicateName: Boolean = false,
+        trustedSigner: String? = null
     ): AppReport {
         val trackers = rawTrackers?.realTrackers()
         val reasons = ArrayList<Reason>()
-        val pureSystem = app.isSystem && !app.isUpdatedSystem
+        // Applis système (préinstallées, même mises à jour par le Play Store) : leurs accès étendus sont
+        // normaux (ex. Services Google Play, Android Auto). On les juge sur VirusTotal et l'analyse du code.
+        val pureSystem = app.isSystem
 
         fun add(text: String, pts: Int) { reasons.add(Reason(text, pts)) }
 
@@ -65,13 +68,31 @@ object RiskEngine {
             if (!vt.known && !app.isSystem && !app.fromPlayStore) add("Inconnue de VirusTotal (rare ou récente)", 6)
         }
 
+        // Liste blanche : valable seulement si la signature est celle que tu as approuvée
+        // et que VirusTotal ne signale rien.
+        var trusted = false
+        if (trustedSigner != null) {
+            when {
+                app.signerSha256 == null || app.signerSha256 != trustedSigner ->
+                    add("Signature DIFFÉRENTE de celle que tu avais approuvée : ce n'est peut-être plus la même appli", 40)
+                vt != null && vt.malicious >= 1 ->
+                    add("Confiance suspendue : VirusTotal signale cette appli", 0)
+                else -> trusted = true
+            }
+        }
+
         val raw = reasons.sumOf { it.points }
-        val score = raw.coerceIn(0, 100)
+        val score = if (trusted) 0 else raw.coerceIn(0, 100)
         val level = when {
             score >= 70 -> RiskLevel.DANGER
             score >= 40 -> RiskLevel.SUSPECT
             score >= 20 -> RiskLevel.SURVEILLER
             else -> RiskLevel.SAIN
+        }
+        if (trusted) {
+            val ignored = listOf(Reason("Marquée de confiance par toi (signature vérifiée) : signaux ignorés", 0)) +
+                reasons.sortedByDescending { it.points }.map { it.copy(points = 0) }
+            return AppReport(app, trackers, vt, 0, RiskLevel.SAIN, ignored, trusted = true)
         }
         return AppReport(app, trackers, vt, score, level, reasons.sortedByDescending { it.points })
     }
@@ -79,11 +100,12 @@ object RiskEngine {
     fun buildAll(
         apps: List<AppInfo>,
         trackers: Map<String, List<String>>,
-        vt: Map<String, VtResult>
+        vt: Map<String, VtResult>,
+        trusted: Map<String, String> = emptyMap()
     ): List<AppReport> {
         val nameCount = apps.filter { !it.isSystem }.groupingBy { it.label.lowercase() }.eachCount()
         return apps.map {
-            evaluate(it, trackers[it.pkg], vt[it.pkg], (nameCount[it.label.lowercase()] ?: 0) > 1)
+            evaluate(it, trackers[it.pkg], vt[it.pkg], (nameCount[it.label.lowercase()] ?: 0) > 1, trusted[it.pkg])
         }
     }
 

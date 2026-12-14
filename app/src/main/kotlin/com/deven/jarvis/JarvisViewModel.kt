@@ -48,6 +48,7 @@ data class UiState(
     val deviceChecks: List<DeviceCheck> = emptyList(),
     val trackers: Map<String, List<String>> = emptyMap(),
     val vt: Map<String, VtResult> = emptyMap(),
+    val trusted: Map<String, String> = emptyMap(),
     val storage: Map<String, AppStorage> = emptyMap(),
     val device: DeviceStorage? = null,
     val lastUsed: Map<String, Long> = emptyMap(),
@@ -82,9 +83,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { old ->
             val n = old.block()
             if (n.apps !== old.apps || n.trackers !== old.trackers ||
-                n.vt !== old.vt || n.deviceChecks !== old.deviceChecks
+                n.vt !== old.vt || n.deviceChecks !== old.deviceChecks || n.trusted !== old.trusted
             ) {
-                val reports = RiskEngine.buildAll(n.apps, n.trackers, n.vt)
+                val reports = RiskEngine.buildAll(n.apps, n.trackers, n.vt, n.trusted)
                 n.copy(reports = reports, score = RiskEngine.globalScore(reports, n.deviceChecks))
             } else n
         }
@@ -120,10 +121,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             val checks = DeviceChecker.run(ctx)
             val cachedTrackers = store.loadTrackers(apps)
             val cachedVt = store.loadVt(apps)
+            val trusted = store.loadTrusted()
             commit {
                 copy(
                     apps = apps, deviceChecks = checks, trackers = cachedTrackers,
-                    vt = cachedVt, loading = false
+                    vt = cachedVt, trusted = trusted, loading = false
                 )
             }
             launch { if (granted) { loadStorage(apps); loadNetworkNow() } }
@@ -249,6 +251,24 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun setVtKey(key: String) {
         prefs.vtKey = key
         viewModelScope.launch(Dispatchers.IO) { runVirusTotal(_state.value.apps) }
+    }
+
+    // ------------------------------------------------------------ Liste blanche
+
+    /** Ajoute ou retire une appli de la liste blanche (liée à sa signature actuelle). */
+    fun toggleTrust(pkg: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cur = HashMap(_state.value.trusted)
+            if (cur.containsKey(pkg)) {
+                cur.remove(pkg)
+            } else {
+                val signer = _state.value.apps.firstOrNull { it.pkg == pkg }?.signerSha256 ?: return@launch
+                cur[pkg] = signer
+            }
+            store.saveTrusted(cur)
+            val snap = cur.toMap()
+            commit { copy(trusted = snap) }
+        }
     }
 
     // ----------------------------------------------------------- Automatisation (V2)

@@ -40,7 +40,7 @@ import com.deven.jarvis.ui.theme.Neon
 import com.deven.jarvis.ui.theme.levelColor
 
 @Composable
-fun AppDetailScreen(report: AppReport, state: UiState, onBack: () -> Unit) {
+fun AppDetailScreen(report: AppReport, state: UiState, onBack: () -> Unit, onToggleTrust: () -> Unit) {
     val ctx = LocalContext.current
     val a = report.app
     val color = levelColor(report.level)
@@ -173,6 +173,30 @@ fun AppDetailScreen(report: AppReport, state: UiState, onBack: () -> Unit) {
                         NeonChip(bloat.level.label, Neon.Amber)
                     }
                     Dim(bloat.why)
+                }
+            }
+        }
+
+        item {
+            val inList = state.trusted.containsKey(a.pkg)
+            SectionTitle("Liste blanche")
+            NeonCard(accent = if (report.trusted) Neon.Green else if (inList) Neon.Amber else Neon.Dim) {
+                Dim(
+                    when {
+                        report.trusted -> "De confiance : signature identique à celle que tu as approuvée, signaux ignorés."
+                        inList -> "Dans ta liste blanche, mais confiance SUSPENDUE (voir « Pourquoi ce score »)."
+                        else -> "Si tu connais cette appli, marque-la de confiance pour ignorer ses signaux. La confiance saute si sa signature change ou si VirusTotal la signale."
+                    }
+                )
+                Dim("Signature : " + (a.signerSha256?.take(24)?.chunked(4)?.joinToString(":") ?: "illisible"))
+                Spacer(Modifier.height(10.dp))
+                if (a.signerSha256 != null || inList) {
+                    NeonButton(
+                        if (inList) "RETIRER DE LA LISTE BLANCHE" else "MARQUER DE CONFIANCE",
+                        Modifier.fillMaxWidth(),
+                        color = if (inList) Neon.Amber else Neon.Green,
+                        onClick = onToggleTrust
+                    )
                 }
             }
         }

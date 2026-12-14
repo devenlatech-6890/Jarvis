@@ -14,7 +14,7 @@ android {
         targetSdk = 35
         // Le numéro de build GitHub sert de versionCode : chaque APK s'installe par-dessus le précédent.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.3.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        versionName = "0.4.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
     // Clé de signature : fournie par GitHub Actions via les Secrets (jamais dans le dépôt).

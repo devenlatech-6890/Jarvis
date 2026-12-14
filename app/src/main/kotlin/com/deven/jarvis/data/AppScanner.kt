@@ -41,7 +41,9 @@ class AppScanner(context: Context) {
     }
 
     fun scan(): List<AppInfo> {
-        val flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+        val flags = PackageManager.PackageInfoFlags.of(
+            (PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNING_CERTIFICATES).toLong()
+        )
         val packages = pm.getInstalledPackages(flags)
 
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -127,8 +129,25 @@ class AppScanner(context: Context) {
             declaredPermCount = requested.size,
             special = special,
             apkPaths = paths,
-            apkSize = size
+            apkSize = size,
+            signerSha256 = signerOf(p)
         )
+    }
+
+    /** Certificat actuel du développeur (gère la rotation de clé et les signataires multiples). */
+    private fun signerOf(p: PackageInfo): String? = try {
+        val si = p.signingInfo
+        val cert = when {
+            si == null -> null
+            si.hasMultipleSigners() -> si.apkContentsSigners?.firstOrNull()
+            else -> si.signingCertificateHistory?.lastOrNull()
+        }
+        cert?.let { c ->
+            java.security.MessageDigest.getInstance("SHA-256").digest(c.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        }
+    } catch (e: Exception) {
+        null
     }
 
     /**

@@ -44,7 +44,7 @@ class WeeklyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val usage = hasUsageAccess(ctx)
 
         if (prefs.weeklyReport || force) {
-            val reports = RiskEngine.buildAll(apps, store.loadTrackers(apps), store.loadVt(apps))
+            val reports = RiskEngine.buildAll(apps, store.loadTrackers(apps), store.loadVt(apps), store.loadTrusted())
             val checks = DeviceChecker.run(ctx)
             val score = RiskEngine.globalScore(reports, checks)
             val weekAgo = System.currentTimeMillis() - 7L * 24 * 3600 * 1000

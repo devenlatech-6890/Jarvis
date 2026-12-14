@@ -38,7 +38,9 @@ data class AppInfo(
     val declaredPermCount: Int,
     val special: SpecialAccess,
     val apkPaths: List<String>,
-    val apkSize: Long
+    val apkSize: Long,
+    /** Empreinte SHA-256 du certificat du développeur : identifie qui a signé l'appli. */
+    val signerSha256: String? = null
 ) {
     /** App installée par l'utilisateur (ou système mise à jour) : celles qu'on analyse en priorité. */
     val isUserFacing: Boolean get() = !isSystem || isUpdatedSystem
@@ -119,5 +121,6 @@ data class AppReport(
     val vt: VtResult?,
     val score: Int,
     val level: RiskLevel,
-    val reasons: List<Reason>
+    val reasons: List<Reason>,
+    val trusted: Boolean = false
 )

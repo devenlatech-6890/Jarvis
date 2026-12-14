@@ -178,9 +178,14 @@ private fun JarvisApp(vm: JarvisViewModel, pendingPkg: String?, onPendingConsume
                         onRequestNotif = askNotif,
                         onTestNotif = { vm.testNotification() },
                         onTestScan = { vm.testScanNow() },
-                        onTestWeekly = { vm.testWeeklyNow() }
+                        onTestWeekly = { vm.testWeeklyNow() },
+                        onUntrust = { vm.toggleTrust(it) }
                     )
-                    detail != null -> AppDetailScreen(detail, state) { openPkg = null }
+                    detail != null -> AppDetailScreen(
+                        detail, state,
+                        onBack = { openPkg = null },
+                        onToggleTrust = { vm.toggleTrust(detail.app.pkg) }
+                    )
                     else -> Box(Modifier.fillMaxSize()) {
                         MainContent(tab, state, vm, onOpen = { openPkg = it }, onSettings = { showSettings = true })
                     }

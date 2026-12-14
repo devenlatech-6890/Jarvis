@@ -32,10 +32,11 @@ class NewAppWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val snapshot = store.loadSnapshot()
         val trackers = HashMap(store.loadTrackers(apps))
         val vt = HashMap(store.loadVt(apps))
+        val trusted = store.loadTrusted()
 
         // Premier passage : on enregistre l'état actuel comme référence, sans rien notifier.
         if (snapshot.isEmpty()) {
-            store.saveSnapshot(RiskEngine.buildAll(apps, trackers, vt))
+            store.saveSnapshot(RiskEngine.buildAll(apps, trackers, vt, trusted))
             return Result.success()
         }
 
@@ -47,7 +48,7 @@ class NewAppWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             analyseVirusTotal(toAnalyse, prefs, vt)
         }
 
-        val reports = RiskEngine.buildAll(apps, trackers, vt)
+        val reports = RiskEngine.buildAll(apps, trackers, vt, trusted)
         for (r in reports) {
             val prev = snapshot[r.app.pkg]
             val isNew = prev == null
