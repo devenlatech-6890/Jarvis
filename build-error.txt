@@ -1,0 +1,5 @@
+Commit: 8f6427b3efa5e0d62ddc7fdfe236d95511ce67a0
+Run: 3
+===== ERREURS =====
+===== FIN DU JOURNAL =====
+Secret KEYSTORE_BASE64 manquant : crée les 4 secrets de signature dans GitHub.
