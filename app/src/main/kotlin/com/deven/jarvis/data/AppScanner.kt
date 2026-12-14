@@ -73,11 +73,14 @@ class AppScanner(context: Context) {
     ): AppInfo? {
         val ai = p.applicationInfo ?: return null
         val pkg = p.packageName
-        val label = try {
-            pm.getApplicationLabel(ai).toString()
-        } catch (e: Exception) {
+        val label = cleanLabel(
+            try {
+                pm.getApplicationLabel(ai).toString()
+            } catch (e: Exception) {
+                pkg
+            },
             pkg
-        }
+        )
         val requested = p.requestedPermissions ?: emptyArray()
         val reqFlags = p.requestedPermissionsFlags ?: IntArray(0)
         val granted = ArrayList<String>()
@@ -126,6 +129,21 @@ class AppScanner(context: Context) {
             apkPaths = paths,
             apkSize = size
         )
+    }
+
+    /**
+     * Le nom d'une appli est choisi par son auteur : on retire les caractères invisibles ou de
+     * direction (qui servent à tromper l'affichage), et on limite la longueur.
+     */
+    private fun cleanLabel(raw: String, fallback: String): String {
+        val sb = StringBuilder()
+        for (ch in raw) {
+            val t = Character.getType(ch)
+            if (t == Character.CONTROL.toInt() || t == Character.FORMAT.toInt()) continue
+            sb.append(ch)
+        }
+        val cleaned = sb.toString().replace(Regex("\\s+"), " ").trim().take(60)
+        return cleaned.ifEmpty { fallback }
     }
 
     private fun opAllowed(ops: AppOpsManager, op: String, uid: Int, pkg: String): Boolean = try {

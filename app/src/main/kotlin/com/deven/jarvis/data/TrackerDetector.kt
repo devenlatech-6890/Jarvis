@@ -2,6 +2,8 @@ package com.deven.jarvis.data
 
 import android.content.Context
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
@@ -9,6 +11,12 @@ import java.nio.ByteOrder
 import java.util.zip.ZipFile
 
 data class TrackerSig(val name: String, val prefixes: List<String>)
+
+/** Retire le marqueur d'échec : ne garde que les vrais traqueurs. */
+fun List<String>.realTrackers(): List<String> = filter { it != TrackerDetector.FAILED }
+
+/** Vrai si l'analyse du code de l'appli a échoué (APK corrompu, piégé ou démesuré). */
+fun List<String>.analysisFailed(): Boolean = any { it == TrackerDetector.FAILED }
 
 /**
  * Détecte les traqueurs publicitaires / analytiques dans le code des applis, en comparant les noms de
@@ -21,6 +29,12 @@ class TrackerDetector(context: Context) {
     companion object {
         private const val API = "https://reports.exodus-privacy.eu.org/api/trackers"
         private const val MAX_AGE_MS = 7L * 24 * 3600 * 1000
+        private const val MAX_DEX_BYTES = 64 * 1024 * 1024
+        private const val MAX_DESCRIPTORS = 4_000_000
+        private const val MAX_DOWNLOAD_BYTES = 12 * 1024 * 1024
+
+        /** Marqueur stocké à la place de la liste quand l'analyse d'une appli a échoué. */
+        const val FAILED = "__analyse_impossible__"
 
         /** Liste de secours si Exodus est injoignable. */
         val BUILTIN = listOf(
@@ -80,7 +94,7 @@ class TrackerDetector(context: Context) {
         c.connectTimeout = 15000
         c.readTimeout = 30000
         c.setRequestProperty("Accept", "application/json")
-        if (c.responseCode == 200) JSONObject(c.inputStream.bufferedReader().readText()) else null
+        if (c.responseCode == 200) JSONObject(String(readBounded(c.inputStream, MAX_DOWNLOAD_BYTES), Charsets.UTF_8)) else null
     } catch (e: Exception) {
         null
     }
@@ -101,9 +115,14 @@ class TrackerDetector(context: Context) {
         return out
     }
 
-    /** Analyse les fichiers .dex d'une appli (APK de base + splits) et renvoie les noms de traqueurs. */
+    /**
+     * Analyse les fichiers .dex d'une appli (APK de base + splits) et renvoie les noms de traqueurs.
+     * Si l'analyse échoue (APK piégé : dex géant, zip corrompu…), le marqueur [FAILED] est ajouté :
+     * une appli qui met en échec le scanner est elle-même suspecte.
+     */
     fun detect(apkPaths: List<String>, sigs: List<TrackerSig>): List<String> {
         val descriptors = ArrayList<String>()
+        var failed = false
         for (path in apkPaths) {
             try {
                 ZipFile(path).use { zip ->
@@ -111,25 +130,46 @@ class TrackerDetector(context: Context) {
                     while (entries.hasMoreElements()) {
                         val e = entries.nextElement()
                         if (!e.name.endsWith(".dex") || e.name.contains('/')) continue
-                        val bytes = zip.getInputStream(e).use { it.readBytes() }
+                        val bytes = zip.getInputStream(e).use { readBounded(it, MAX_DEX_BYTES) }
                         collectTypeDescriptors(bytes, descriptors)
+                        if (descriptors.size > MAX_DESCRIPTORS) throw IllegalStateException("trop de classes")
                     }
                 }
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
+                // Throwable : on rattrape aussi OutOfMemoryError, sinon une appli piégée ferait planter le scan.
+                failed = true
             }
         }
-        if (descriptors.isEmpty()) return emptyList()
-        descriptors.sort()
         val found = LinkedHashSet<String>()
-        for (sig in sigs) {
-            for (prefix in sig.prefixes) {
-                if (hasPrefix(descriptors, "L" + prefix.replace('.', '/'))) {
-                    found.add(sig.name)
-                    break
+        if (descriptors.isNotEmpty()) {
+            descriptors.sort()
+            for (sig in sigs) {
+                for (prefix in sig.prefixes) {
+                    if (hasPrefix(descriptors, "L" + prefix.replace('.', '/'))) {
+                        found.add(sig.name)
+                        break
+                    }
                 }
             }
         }
-        return found.toList()
+        val out = found.toMutableList()
+        if (failed) out.add(FAILED)
+        return out
+    }
+
+    /** Lit un flux sans jamais dépasser [max] octets (protège contre les « zip bombs » et les fausses tailles). */
+    private fun readBounded(input: InputStream, max: Int): ByteArray {
+        val out = ByteArrayOutputStream(64 * 1024)
+        val buf = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > max) throw IllegalStateException("flux trop volumineux")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     private fun hasPrefix(sorted: List<String>, prefix: String): Boolean {

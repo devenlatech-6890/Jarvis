@@ -44,12 +44,9 @@ fun CleanScreen(state: UiState, onOpenApp: (String) -> Unit) {
     val bloat: List<Pair<BloatEntry, AppInfo>> = remember(state.apps) {
         com.deven.jarvis.data.BloatList.entries.mapNotNull { e -> installed[e.pkg]?.let { e to it } }
     }
-    val unused = remember(state.apps, state.lastUsed) {
-        val limit = System.currentTimeMillis() - UNUSED_DAYS * 24 * 3600 * 1000
-        state.apps.filter { a ->
-            !a.isSystem && a.hasLauncher && a.firstInstall < limit &&
-                (state.lastUsed[a.pkg] ?: 0L) < limit
-        }.sortedByDescending { state.storage[it.pkg]?.total ?: 0L }
+    val unused = remember(state.apps, state.lastUsed, state.storage) {
+        com.deven.jarvis.data.Unused.find(state.apps, state.lastUsed, UNUSED_DAYS)
+            .sortedByDescending { state.storage[it.pkg]?.total ?: 0L }
     }
 
     LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {

@@ -43,7 +43,7 @@ object VirusTotalClient {
             c.setRequestProperty("accept", "application/json")
             when (val code = c.responseCode) {
                 200 -> {
-                    val json = JSONObject(c.inputStream.bufferedReader().readText())
+                    val json = JSONObject(String(c.inputStream.readNBytes(2_000_000), Charsets.UTF_8))
                     val stats = json.getJSONObject("data").getJSONObject("attributes")
                         .getJSONObject("last_analysis_stats")
                     VtOutcome.Ok(

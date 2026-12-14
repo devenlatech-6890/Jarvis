@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.deven.jarvis.UiState
 import com.deven.jarvis.data.AppReport
 import com.deven.jarvis.data.RiskLevel
+import com.deven.jarvis.data.realTrackers
 import com.deven.jarvis.ui.components.AppIcon
 import com.deven.jarvis.ui.components.Dim
 import com.deven.jarvis.ui.components.NeonCard
@@ -48,7 +49,7 @@ fun AppRow(r: AppReport, onClick: () -> Unit) {
             AppIcon(r.app.pkg)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(r.app.label, color = Neon.Text, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                val trackers = r.trackers?.size
+                val trackers = r.trackers?.realTrackers()?.size
                 Dim(
                     buildString {
                         append(r.app.installerLabel)
@@ -78,7 +79,7 @@ fun AppsScreen(state: UiState, onOpenApp: (String) -> Unit) {
                 1 -> !a.isSystem
                 2 -> a.isSystem && !a.isUpdatedSystem
                 3 -> r.level == RiskLevel.SUSPECT || r.level == RiskLevel.DANGER || r.level == RiskLevel.SURVEILLER
-                4 -> (r.trackers?.isNotEmpty() == true)
+                4 -> (r.trackers?.realTrackers()?.isNotEmpty() == true)
                 5 -> !a.fromPlayStore && !a.isSystem
                 else -> true
             }

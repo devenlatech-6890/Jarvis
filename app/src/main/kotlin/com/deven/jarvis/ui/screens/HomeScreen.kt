@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.deven.jarvis.UiState
 import com.deven.jarvis.data.CheckStatus
 import com.deven.jarvis.data.RiskLevel
+import com.deven.jarvis.data.realTrackers
 import com.deven.jarvis.ui.components.Dim
 import com.deven.jarvis.ui.components.NeonBar
 import com.deven.jarvis.ui.components.NeonButton
@@ -46,7 +47,7 @@ import com.deven.jarvis.ui.theme.statusColor
 fun HomeScreen(state: UiState, onOpenApp: (String) -> Unit, onRefresh: () -> Unit) {
     val ctx = LocalContext.current
     val atRisk = state.reports.count { it.level == RiskLevel.SUSPECT || it.level == RiskLevel.DANGER }
-    val withTrackers = state.trackers.count { it.value.isNotEmpty() }
+    val withTrackers = state.trackers.count { it.value.realTrackers().isNotEmpty() }
     val userApps = state.apps.count { !it.isSystem }
     val priority = state.reports
         .filter { it.level != RiskLevel.SAIN && !(it.app.isSystem && !it.app.isUpdatedSystem) }

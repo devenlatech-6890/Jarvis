@@ -5,6 +5,7 @@ import android.app.Application
 import android.os.Process
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.deven.jarvis.data.AnalysisStore
 import com.deven.jarvis.data.AppInfo
 import com.deven.jarvis.data.AppReport
 import com.deven.jarvis.data.AppScanner
@@ -12,7 +13,6 @@ import com.deven.jarvis.data.AppStorage
 import com.deven.jarvis.data.DeviceChecker
 import com.deven.jarvis.data.DeviceCheck
 import com.deven.jarvis.data.DeviceStorage
-import com.deven.jarvis.data.JsonCache
 import com.deven.jarvis.data.LiveRate
 import com.deven.jarvis.data.LiveSnapshot
 import com.deven.jarvis.data.NetPeriod
@@ -37,8 +37,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
+import com.deven.jarvis.work.Notifier
+import com.deven.jarvis.work.Scheduler
 
 data class UiState(
     val loading: Boolean = true,
@@ -52,6 +52,7 @@ data class UiState(
     val device: DeviceStorage? = null,
     val lastUsed: Map<String, Long> = emptyMap(),
     val hasUsageAccess: Boolean = false,
+    val notificationsOn: Boolean = false,
     val trackerProgress: Pair<Int, Int>? = null,
     val trackerDb: String = "",
     val vtProgress: Pair<Int, Int>? = null,
@@ -68,8 +69,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val detector = TrackerDetector(ctx)
     private val netUsage = NetworkUsage(ctx)
     private val storageUsage = StorageUsage(ctx)
-    private val trackerCache = JsonCache(ctx, "trackers_scan.json")
-    private val vtCache = JsonCache(ctx, "vt_cache.json")
+    private val store = AnalysisStore(ctx)
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -99,6 +99,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     /** À appeler quand l'appli revient au premier plan (l'utilisateur a peut-être accordé un accès). */
     fun onResume() {
+        val notif = Notifier.enabled(ctx)
+        if (notif != _state.value.notificationsOn) commit { copy(notificationsOn = notif) }
         val granted = usageAccessGranted()
         if (granted != _state.value.hasUsageAccess) {
             commit { copy(hasUsageAccess = granted) }
@@ -113,11 +115,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch(Dispatchers.IO) {
             val granted = usageAccessGranted()
-            commit { copy(loading = true, hasUsageAccess = granted) }
+            commit { copy(loading = true, hasUsageAccess = granted, notificationsOn = Notifier.enabled(ctx)) }
             val apps = scanner.scan()
             val checks = DeviceChecker.run(ctx)
-            val cachedTrackers = loadTrackerCache(apps)
-            val cachedVt = loadVtCache(apps)
+            val cachedTrackers = store.loadTrackers(apps)
+            val cachedVt = store.loadVt(apps)
             commit {
                 copy(
                     apps = apps, deviceChecks = checks, trackers = cachedTrackers,
@@ -215,30 +217,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     // ------------------------------------------------------------ Traqueurs
 
-    private fun loadTrackerCache(apps: List<AppInfo>): Map<String, List<String>> {
-        val root = trackerCache.read()
-        val out = HashMap<String, List<String>>()
-        for (a in apps) {
-            val o = root.optJSONObject(a.pkg) ?: continue
-            if (o.optLong("lu") != a.lastUpdate) continue
-            val arr = o.optJSONArray("t") ?: JSONArray()
-            out[a.pkg] = List(arr.length()) { arr.getString(it) }
-        }
-        return out
-    }
-
-    private fun saveTrackerCache(apps: List<AppInfo>, found: Map<String, List<String>>) {
-        val root = JSONObject()
-        for (a in apps) {
-            val t = found[a.pkg] ?: continue
-            root.put(a.pkg, JSONObject().put("lu", a.lastUpdate).put("t", JSONArray(t)))
-        }
-        trackerCache.write(root)
-    }
-
     fun rescanTrackers(forceDb: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            trackerCache.write(JSONObject())
+            store.clearTrackers()
             commit { copy(trackers = emptyMap()) }
             runTrackers(_state.value.apps, forceDb)
         }
@@ -260,41 +241,44 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 commit { copy(trackers = snapshot, trackerProgress = if (done == targets.size) null else done to targets.size) }
             }
         }
-        saveTrackerCache(apps, found)
+        store.saveTrackers(apps, found)
     }
 
     // ---------------------------------------------------------- VirusTotal
 
-    private fun loadVtCache(apps: List<AppInfo>): Map<String, VtResult> {
-        val root = vtCache.read()
-        val out = HashMap<String, VtResult>()
-        for (a in apps) {
-            val o = root.optJSONObject(a.pkg) ?: continue
-            if (o.optLong("lu") != a.lastUpdate) continue
-            out[a.pkg] = VtResult(
-                o.optBoolean("known"), o.optInt("m"), o.optInt("s"),
-                o.optInt("h"), o.optInt("u"), o.optLong("t")
-            )
-        }
-        return out
-    }
-
-    private fun saveVtCache(apps: List<AppInfo>, results: Map<String, VtResult>) {
-        val root = JSONObject()
-        for (a in apps) {
-            val r = results[a.pkg] ?: continue
-            root.put(
-                a.pkg,
-                JSONObject().put("lu", a.lastUpdate).put("known", r.known).put("m", r.malicious)
-                    .put("s", r.suspicious).put("h", r.harmless).put("u", r.undetected).put("t", r.checkedAt)
-            )
-        }
-        vtCache.write(root)
-    }
-
     fun setVtKey(key: String) {
         prefs.vtKey = key
         viewModelScope.launch(Dispatchers.IO) { runVirusTotal(_state.value.apps) }
+    }
+
+    // ----------------------------------------------------------- Automatisation (V2)
+
+    fun setAutoScan(v: Boolean) {
+        prefs.autoScan = v
+        Scheduler.apply(ctx, prefs)
+    }
+
+    fun setWeeklyReport(v: Boolean) {
+        prefs.weeklyReport = v
+        Scheduler.apply(ctx, prefs)
+    }
+
+    fun setUnusedReminder(v: Boolean) {
+        prefs.unusedReminder = v
+        Scheduler.apply(ctx, prefs)
+    }
+
+    fun testScanNow() = Scheduler.runScanNow(ctx)
+
+    fun testWeeklyNow() = Scheduler.runWeeklyNow(ctx)
+
+    fun testNotification() {
+        Notifier.post(
+            ctx, 9000, Notifier.CH_ALERTS,
+            title = "Jarvis : notification de test",
+            text = "Si tu lis ça, les alertes fonctionnent.",
+            bigText = "Si tu lis ça, les alertes fonctionnent. Tu seras prévenu pour les nouvelles applis à risque, le rapport du dimanche et les applis inutilisées."
+        )
     }
 
     fun setScanSystem(v: Boolean) {
@@ -349,7 +333,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         i++
                         val snap = results.toMap()
                         commit { copy(vt = snap) }
-                        saveVtCache(apps, snap)
+                        store.saveVt(apps, snap)
                         delay(16_000) // limite gratuite : 4 requêtes par minute
                     }
                     VtOutcome.RateLimited -> delay(65_000)

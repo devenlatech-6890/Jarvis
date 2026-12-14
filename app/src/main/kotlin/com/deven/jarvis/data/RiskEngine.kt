@@ -3,7 +3,13 @@ package com.deven.jarvis.data
 /** Calcule un score de risque (0 = sain, 100 = très suspect) à partir de signaux concrets et expliqués. */
 object RiskEngine {
 
-    fun evaluate(app: AppInfo, trackers: List<String>?, vt: VtResult?): AppReport {
+    fun evaluate(
+        app: AppInfo,
+        rawTrackers: List<String>?,
+        vt: VtResult?,
+        duplicateName: Boolean = false
+    ): AppReport {
+        val trackers = rawTrackers?.realTrackers()
         val reasons = ArrayList<Reason>()
         val pureSystem = app.isSystem && !app.isUpdatedSystem
 
@@ -45,6 +51,13 @@ object RiskEngine {
             }
         }
 
+        if (rawTrackers != null && rawTrackers.analysisFailed()) {
+            add("Analyse du code impossible : APK corrompu, piégé ou démesuré. Une appli qui met en échec le scanner est suspecte", 20)
+        }
+        if (duplicateName && !app.isSystem) {
+            add("Porte le même nom qu'une autre appli installée (usurpation possible)", 12)
+        }
+
         if (vt != null) {
             if (vt.malicious >= 5) add("VirusTotal : ${vt.malicious} moteurs la jugent MALVEILLANTE", 70)
             else if (vt.malicious >= 1) add("VirusTotal : ${vt.malicious} moteur(s) la signalent (peut être un faux positif)", 25)
@@ -67,7 +80,12 @@ object RiskEngine {
         apps: List<AppInfo>,
         trackers: Map<String, List<String>>,
         vt: Map<String, VtResult>
-    ): List<AppReport> = apps.map { evaluate(it, trackers[it.pkg], vt[it.pkg]) }
+    ): List<AppReport> {
+        val nameCount = apps.filter { !it.isSystem }.groupingBy { it.label.lowercase() }.eachCount()
+        return apps.map {
+            evaluate(it, trackers[it.pkg], vt[it.pkg], (nameCount[it.label.lowercase()] ?: 0) > 1)
+        }
+    }
 
     /** Indice global 0-100 (100 = tout va bien). */
     fun globalScore(reports: List<AppReport>, checks: List<DeviceCheck>): Int {

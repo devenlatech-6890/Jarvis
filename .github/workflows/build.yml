@@ -58,11 +58,13 @@ jobs:
           name: Jarvis-apk
           path: Jarvis.apk
 
+      # Pas d'action tierce ici : le jeton a des droits d'écriture, on n'utilise que l'outil officiel `gh`.
       - name: Publier dans les Releases
         if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: Jarvis build ${{ github.run_number }}
-          files: Jarvis.apk
-          prerelease: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" Jarvis.apk \
+            --title "Jarvis build ${{ github.run_number }}" \
+            --notes "APK signé, compilé par GitHub Actions depuis le commit ${GITHUB_SHA::7}." \
+            --prerelease
